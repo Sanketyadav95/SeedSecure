@@ -1,0 +1,23 @@
+# ─── Secrets / environment ────────────────────────────────────────────────────
+.env
+.env.*
+temp_utf8.env
+
+# ─── Dependencies ─────────────────────────────────────────────────────────────
+node_modules/
+
+# ─── Build output / generated artifacts ───────────────────────────────────────
+dist/
+dist-ssr/
+cache/
+artifacts/
+
+# ─── Logs & build/deploy dumps ────────────────────────────────────────────────
+*.log
+blockchain-core/*.txt
+manufacturer-portal/dev_log.txt
+farmer-pwa/build_error.txt
+farmer-pwa/debug_log.txt
+
+# ─── OS ───────────────────────────────────────────────────────────────────────
+.DS_Store

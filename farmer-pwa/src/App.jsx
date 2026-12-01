@@ -44,6 +44,7 @@ const App = () => {
   const [gpsLat, setGpsLat] = useState(null);
   const [gpsLng, setGpsLng] = useState(null);
   const [finalRetailer, setFinalRetailer] = useState(false);
+  const [manualId, setManualId] = useState("");
   const [route, setRoute] = useState(window.location.hash || "");
 
   React.useEffect(() => {
@@ -55,6 +56,16 @@ const App = () => {
   const handleScanStart = () => {
     setLastResult(null);
     setScanning(true);
+  };
+
+  // Manual fallback: verify a packet ID typed by the farmer when the camera
+  // or gallery scan is unavailable. Reuses the same verification pipeline.
+  const handleManualSubmit = (e) => {
+    e.preventDefault();
+    const id = manualId.trim();
+    if (!id) return;
+    setManualId("");
+    handleScanResult(id);
   };
 
   const handleLogisticsScanStart = () => {
@@ -190,10 +201,41 @@ const App = () => {
                   </div>
 
                   {!lastResult && !loading && (
-                    <button className="farmer-btn-primary" onClick={handleScanStart}>
-                      <Scan size={24} />
-                      Scan Packet QR
-                    </button>
+                    <>
+                      <button className="farmer-btn-primary" onClick={handleScanStart}>
+                        <Scan size={24} />
+                        Scan Packet QR
+                      </button>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '20px 0 12px' }}>
+                        <div style={{ flex: 1, height: 1, background: 'rgba(255,255,255,0.08)' }} />
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', letterSpacing: 1 }}>OR</span>
+                        <div style={{ flex: 1, height: 1, background: 'rgba(255,255,255,0.08)' }} />
+                      </div>
+
+                      <form onSubmit={handleManualSubmit} className="farmer-form">
+                        <div className="farmer-form-group">
+                          <label htmlFor="manualPacketId" className="farmer-form-label">Enter Packet ID manually</label>
+                          <input
+                            id="manualPacketId"
+                            type="text"
+                            className="farmer-form-input"
+                            placeholder="e.g. SS-CHILD-001"
+                            value={manualId}
+                            onChange={(e) => setManualId(e.target.value)}
+                            autoComplete="off"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          className="farmer-btn-secondary"
+                          disabled={!manualId.trim()}
+                          style={{ marginTop: 8, opacity: manualId.trim() ? 1 : 0.5 }}
+                        >
+                          Verify Packet ID
+                        </button>
+                      </form>
+                    </>
                   )}
 
                   {loading && (

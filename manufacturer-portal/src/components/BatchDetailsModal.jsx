@@ -94,24 +94,54 @@ const LeafletMap = ({ lat, lng, trackPoints = [], history = [], targetLocation =
 };
 
 
-const LocationModal = ({ childId, savedLocation, onClose }) => {
+// Extract a numeric { lat, lng } pair from a stored location record. Accepts
+// both the canonical (latitude/longitude) and alias (lat/lng) field names that
+// the farmer scan pipeline writes. Returns null when either component is
+// missing/non-numeric so callers can fall through to the next location source
+// instead of rendering a bad or placeholder pin.
+const extractLatLng = (src) => {
+  if (!src || typeof src !== "object") return null;
+  const read = (keys) => {
+    for (const key of keys) {
+      const raw = src[key];
+      if (raw === null || raw === undefined || raw === "") continue;
+      const n = typeof raw === "string" ? parseFloat(raw) : Number(raw);
+      if (Number.isFinite(n)) return n;
+    }
+    return null;
+  };
+  const lat = read(["lat", "latitude"]);
+  const lng = read(["lng", "longitude"]);
+  return lat !== null && lng !== null ? { lat, lng } : null;
+};
+
+const LocationModal = ({ childId, savedLocation, batchLocation, onClose }) => {
   const [coords, setCoords] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   React.useEffect(() => {
     const fetchLocation = async () => {
-      // 1. Prefer the real GPS coordinates recorded at scan time (soldPacketDetails).
-      if (savedLocation && savedLocation.latitude != null && savedLocation.longitude != null) {
-        setCoords({
-          lat: parseFloat(savedLocation.latitude),
-          lng: parseFloat(savedLocation.longitude),
-        });
+      // 1. Prefer THIS packet's own scan/sale coordinates captured on the
+      //    scanning device (soldPacketDetails). Each child packet keeps its own
+      //    GPS fix, so packets scanned in different places show distinct pins.
+      const perPacket = extractLatLng(savedLocation);
+      if (perPacket) {
+        setCoords(perPacket);
         setLoading(false);
         return;
       }
 
-      // 2. Fall back to the on-chain locked location.
+      // 2. Legacy packet with no per-packet scan coordinates — fall back to the
+      //    batch / logistics checkpoint coordinates.
+      const logistics = extractLatLng(batchLocation);
+      if (logistics) {
+        setCoords(logistics);
+        setLoading(false);
+        return;
+      }
+
+      // 3. Final resort: the location locked on-chain at sale time.
       try {
         const addr = import.meta.env.VITE_SEED_SECURE_ADDRESS;
         const rpcUrl = import.meta.env.VITE_ALCHEMY_RPC_URL || "https://rpc-amoy.polygon.technology";
@@ -132,7 +162,7 @@ const LocationModal = ({ childId, savedLocation, onClose }) => {
       }
     };
     fetchLocation();
-  }, [childId, savedLocation]);
+  }, [childId, savedLocation, batchLocation]);
 
   return (
     <div className="mfg-modal-overlay" style={{ zIndex: 1000, background: 'rgba(0,0,0,0.85)', animation: 'fadeIn 0.25s ease-out forwards' }}>
@@ -223,6 +253,13 @@ const BatchDetailsModal = ({ batch, onClose, isSyncing }) => {
 
   const defaultCenter = [28.6139, 77.209];
   const mapCenter = coordinatesArray.length > 0 ? coordinatesArray[coordinatesArray.length - 1] : defaultCenter;
+
+  // Batch / logistics checkpoint coordinates (the last transit stop with a real
+  // GPS fix). Used ONLY as a fallback for legacy child packets that carry no
+  // per-packet scan/sale coordinates of their own.
+  const batchLocation = coordinatesArray.length > 0
+    ? { lat: coordinatesArray[coordinatesArray.length - 1][0], lng: coordinatesArray[coordinatesArray.length - 1][1] }
+    : null;
 
   const formatEventTime = (ts) => {
     if (!ts) return "Unknown time";
@@ -487,6 +524,7 @@ const BatchDetailsModal = ({ batch, onClose, isSyncing }) => {
         <LocationModal
           childId={activeMapId}
           savedLocation={batch.soldPacketDetails?.[activeMapId]}
+          batchLocation={batchLocation}
           onClose={() => setActiveMapId(null)}
         />
       )}

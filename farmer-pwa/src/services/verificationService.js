@@ -135,33 +135,51 @@ export async function verifyAndBurnPacket(childPacketId, onProgress) {
   }
 
   // 4. Secure Geolocation Capture (Proof of Sale)
+  // Coordinates come from the device/session performing the scan itself.
+  // We never fabricate a fixed coordinate: if the browser cannot supply a fix,
+  // the packet is recorded as "location unavailable" with empty on-chain bounds.
   emit(40, "📍 Acquiring secure location...");
 
-  const getCoordinates = () => {
-    return new Promise((resolve) => {
-      const FALLBACK_COORDS = { latitude: "16.681415", longitude: "74.474151", source: "fallback" };
+  const getScanLocation = () => {
+    const scannedAt = new Date().toISOString();
 
+    return new Promise((resolve) => {
+      // Geolocation API not available on this device/browser.
       if (typeof navigator === "undefined" || !navigator.geolocation) {
-        resolve(FALLBACK_COORDS);
+        console.warn("[SeedSecure] Geolocation API unavailable on this device.");
+        resolve({ lat: null, lng: null, accuracy: null, scannedAt, source: "unavailable" });
         return;
       }
 
       navigator.geolocation.getCurrentPosition(
         (pos) => resolve({
-          latitude: String(pos.coords.latitude),
-          longitude: String(pos.coords.longitude),
-          source: "gps"
+          lat: Number(pos.coords.latitude),
+          lng: Number(pos.coords.longitude),
+          accuracy: Number.isFinite(pos.coords.accuracy) ? Number(pos.coords.accuracy) : null,
+          scannedAt,
+          source: "gps",
         }),
         (err) => {
-          console.warn("[SeedSecure] GPS unavailable, using fallback sale location:", err?.message);
-          resolve(FALLBACK_COORDS);
+          // Permission denied or no fix obtainable — do NOT invent a coordinate.
+          const denied = err?.code === 1 || err?.code === err?.PERMISSION_DENIED;
+          console.warn(
+            `[SeedSecure] No GPS fix (${denied ? "permission denied" : "unavailable"}); recording scan without a location.`,
+            err?.message
+          );
+          resolve({ lat: null, lng: null, accuracy: null, scannedAt, source: denied ? "denied" : "unavailable" });
         },
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
       );
     });
   };
 
-  const { latitude, longitude, source: locationSource } = await getCoordinates();
+  const scanLocation = await getScanLocation();
+  const locationAvailable = scanLocation.lat != null && scanLocation.lng != null;
+
+  // The on-chain Location struct stores strings. When no fix is available we lock
+  // empty bounds ("") — the contract accepts an empty location without reverting.
+  const chainLatitude = locationAvailable ? String(scanLocation.lat) : "";
+  const chainLongitude = locationAvailable ? String(scanLocation.lng) : "";
 
   // 5. Gasless Blockchain Verification (On-chain Trust via Relayer)
   // We use the new Relayer API to process the transaction using the Manufacturer's wallet
@@ -234,7 +252,7 @@ export async function verifyAndBurnPacket(childPacketId, onProgress) {
       headers: {
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ childPacketId, latitude, longitude })
+      body: JSON.stringify({ childPacketId, latitude: chainLatitude, longitude: chainLongitude })
     });
 
     const data = await response.json();
@@ -281,7 +299,7 @@ export async function verifyAndBurnPacket(childPacketId, onProgress) {
         const directContract = new ethers.Contract(validatedAddress, CONTRACT_ABI, wallet);
         const qrHash = ethers.keccak256(ethers.toUtf8Bytes(childPacketId));
 
-        const tx = await directContract.verifyAndSell(batchIdBigInt, qrHash, latitude, longitude, {
+        const tx = await directContract.verifyAndSell(batchIdBigInt, qrHash, chainLatitude, chainLongitude, {
           gasLimit: 300000
         });
 
@@ -310,11 +328,20 @@ export async function verifyAndBurnPacket(childPacketId, onProgress) {
     lastLocation: "Verified Sold",
     soldAt: serverTimestamp(),
     soldChildPackets: arrayUnion(childPacketId),
+    // Per-packet proof-of-sale location captured from the scanning device.
+    // `latitude`/`longitude` are the fields manufacturer-portal reads; `lat`/`lng`
+    // are stored as aliases. When no GPS fix was obtained, both are null and
+    // `locationUnavailable` is set — we never write a fabricated coordinate.
     [`soldPacketDetails.${childPacketId}`]: {
-      latitude,
-      longitude,
-      soldAt: new Date().toISOString(),
-      source: locationSource,
+      latitude: scanLocation.lat,
+      longitude: scanLocation.lng,
+      lat: scanLocation.lat,
+      lng: scanLocation.lng,
+      accuracy: scanLocation.accuracy,
+      scannedAt: scanLocation.scannedAt,
+      soldAt: scanLocation.scannedAt,
+      source: scanLocation.source,
+      locationUnavailable: !locationAvailable,
     },
   });
 
